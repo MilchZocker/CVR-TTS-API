@@ -23,9 +23,27 @@ internal static class TtsMessageQueue
 
     private static bool Enabled => ModConfig.QueueMessages != null && ModConfig.QueueMessages.Value;
 
+    internal static bool CanProcess => ProcessMessageMethod != null;
+
+    /// <summary>
+    /// Invokes CVR's ProcessMessage through the lookup shared with the queue. Returns
+    /// false when the game build does not expose the method.
+    /// </summary>
+    internal static bool InvokeProcessMessage(Comms_TTSHandler handler, string message)
+    {
+        if (ProcessMessageMethod == null)
+            return false;
+
+        ProcessMessageMethod.Invoke(handler, new object[] { message });
+        return true;
+    }
+
     /// <summary>Returns true when the message was queued and CVR's immediate processing must be skipped.</summary>
     public static bool TryIntercept(Comms_TTSHandler handler, string message)
     {
+        if (RelayGate.Suspended)
+            return false;
+
         if (!Enabled)
         {
             Queue.Clear();
@@ -66,17 +84,14 @@ internal static class TtsMessageQueue
         if (!Queue.TryDequeue(true, out string message))
             return;
 
-        if (ProcessMessageMethod == null)
-        {
-            Queue.Clear();
-            MelonLogger.Error("[TTSAPI] Queue is enabled but Comms_TTSHandler.ProcessMessage was not found.");
-            return;
-        }
-
         _invoking = true;
         try
         {
-            ProcessMessageMethod.Invoke(handler, new object[] { message });
+            if (!InvokeProcessMessage(handler, message))
+            {
+                Queue.Clear();
+                MelonLogger.Error("[TTSAPI] Queue is enabled but Comms_TTSHandler.ProcessMessage was not found.");
+            }
         }
         catch (Exception ex)
         {
