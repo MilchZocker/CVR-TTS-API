@@ -18,7 +18,8 @@ public sealed class TTSApiMod : MelonMod
 
         TtsSettings settings = ModConfig.GetSettings();
         string model = string.IsNullOrWhiteSpace(settings.Model) ? "(server default)" : settings.Model;
-        LoggerInstance.Msg($"TTS-API ready. Server: {settings.BaseUrl} | model: {model}");
+        string provider = string.IsNullOrWhiteSpace(settings.Provider) ? "openai" : settings.Provider.Trim();
+        LoggerInstance.Msg($"TTS-API ready. Provider: {provider} | Server: {settings.BaseUrl} | model: {model}");
 
         foreach (string warning in settings.Validate())
             LoggerInstance.Warning("[TTSAPI] " + warning);
@@ -51,5 +52,6 @@ public sealed class TTSApiMod : MelonMod
     {
         TtsMessageQueue.Update();
         TtsChatBoxSync.Update();
+        LocalPlaybackPatch.Tick();
     }
 }

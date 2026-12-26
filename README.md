@@ -2,7 +2,8 @@
 
 Adds a TTS engine to ChilloutVR that speaks your text-comms messages through
 [audio.cpp](https://github.com/0xShug0/audio.cpp) or any other server exposing an
-OpenAI-style `POST /v1/audio/speech`.
+OpenAI-style `POST /v1/audio/speech`, as well as **ElevenLabs**, **Azure Speech**,
+**Google Cloud TTS** and **Cartesia**.
 
 It plugs into CVR's own TTS pipeline: the game plays the audio and transmits it as
 your voice, so players nearby hear it with normal spatial falloff. The mod never
@@ -11,9 +12,10 @@ module in game, and it only runs while CVR's TTS option for text comms is enable
 
 ## Requirements
 
-- ChilloutVR 2026r182-hf4 (Mono) with MelonLoader 0.7.x.
-- A speech server with a `/v1/audio/speech` endpoint that returns WAV. The setup
-  below uses audio.cpp with a local model.
+- ChilloutVR 2026r182-hf4 or 2026.5.1 Hotfix (Mono) with MelonLoader 0.7.x.
+- For local TTS: a speech server with a `/v1/audio/speech` endpoint that returns WAV
+  (the setup below uses audio.cpp with a local model), or an API key for one of the
+  hosted providers.
 - Text comms must be enabled in game, including the TTS option.
 
 ## Server setup (audio.cpp)
@@ -47,6 +49,37 @@ module in game, and it only runs while CVR's TTS option for text comms is enable
    `speech.wav` should play. The first request after server start can be slow
    because the model loads on demand.
 
+## Other TTS providers
+
+Set `Provider` to one of the values below and supply `ApiKey` (and `Region` for
+Azure). While `BaseUrl` is the local default, hosted providers automatically use
+their cloud endpoint; set `BaseUrl` only if you need a proxy or a custom endpoint.
+Every provider requests PCM/WAV directly, so no MP3 decoder is required.
+
+| `Provider` | Default endpoint | Notes |
+|---|---|---|
+| `openai` | `BaseUrl` (`http://127.0.0.1:8080`) | audio.cpp, LocalAI, Kokoro-FastAPI, openedai-speech, …; `Model` is required by audio.cpp. |
+| `elevenlabs` | `https://api.elevenlabs.io` | `ApiKey` = `xi-api-key`. `Model` defaults to `eleven_multilingual_v2`. Requests `pcm_44100` and wraps it as WAV. `Speed` maps to `voice_settings.speed` (0.7–1.2). |
+| `azure` | `https://<Region>.tts.speech.microsoft.com` | `ApiKey` = Azure Speech key, `Region` e.g. `westeurope`, `Voice` e.g. `en-GB-SoniaNeural`. `Language` defaults to the voice prefix or `en-US`. `Speed` maps to SSML `<prosody rate>`. |
+| `google` | `https://texttospeech.googleapis.com` | `ApiKey` = Google Cloud API key. `Voice` e.g. `en-US-Neural2-F`, `Language` default `en-US`. Requests `LINEAR16` (WAV) and decodes `audioContent`. `Speed` maps to `speakingRate`. |
+| `cartesia` | `https://api.cartesia.ai` | `ApiKey` = `X-API-Key`. `Model` defaults to `sonic-2`. Requests raw `pcm_s16le` at 44.1 kHz and wraps it as WAV. `Language` uses the primary subtag (`en-US` → `en`). |
+
+Example (`MelonPreferences.cfg`, section `[TTSAPI]`):
+
+```ini
+Provider = "elevenlabs"
+BaseUrl = "http://127.0.0.1:8080"
+ApiKey = "sk_..."
+Model = "eleven_multilingual_v2"
+Voice = "<elevenlabs-voice-id>"
+Voices = "<elevenlabs-voice-id>, <another-voice-id>"
+Language = "en-US"
+```
+
+For Azure add `Region = "westeurope"`; for Google use `Voice = "en-US-Neural2-F"`.
+The startup log warns when a required key, region or voice is missing. Unknown
+`Provider` values are rejected per message with a clear log line.
+
 ## Mod install
 
 1. Build (or copy) `TTSAPI.dll` into `ChilloutVR\Mods\`. A Release build already
@@ -56,8 +89,11 @@ module in game, and it only runs while CVR's TTS option for text comms is enable
 
    ```ini
    [TTSAPI]
+   Provider = "openai"
    BaseUrl = "http://127.0.0.1:8080"
    ApiKey = ""
+   Region = ""
+   Language = "en-US"
    Model = "tts"
    Voice = "af_heart"
    Voices = "af_heart, am_michael"
@@ -129,18 +165,22 @@ selector simply lists both engines.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `BaseUrl` | `http://127.0.0.1:8080` | Server root; `/v1/audio/speech` is appended. |
-| `ApiKey` | empty | Sent as `Authorization: Bearer <key>` when set. |
-| `Model` | empty | Server model id. Required by audio.cpp (`missing required json key: model` otherwise); leave empty only for servers that accept an omitted model. |
+| `Provider` | `openai` | `openai` (any OpenAI-compatible server, including audio.cpp), `elevenlabs`, `azure`, `google` or `cartesia`. |
+| `BaseUrl` | `http://127.0.0.1:8080` | Server root. OpenAI-compatible appends `/v1/audio/speech`; hosted providers use their cloud endpoint while this is the local default, or this value when you set a custom URL. |
+| `ApiKey` | empty | `Authorization: Bearer <key>` for OpenAI-compatible servers; the provider's own key header for hosted providers (`xi-api-key`, `Ocp-Apim-Subscription-Key`, query `key`, `X-API-Key`). |
+| `Region` | empty | Azure Speech region (for example `westeurope`). Ignored by other providers. |
+| `Language` | `en-US` | Language code for Azure, Google and Cartesia. Ignored by OpenAI-compatible servers. |
+| `Model` | empty | Server model id. Required by audio.cpp (`missing required json key: model` otherwise). For hosted providers it is an optional model override (ElevenLabs defaults to `eleven_multilingual_v2`, Cartesia to `sonic-2`). |
 | `Voice` | empty | Fallback voice when CVR has no voice selected. |
 | `Voices` | empty | Comma/semicolon separated voice ids shown in CVR. Never displayed empty: falls back to `Voice`, then a `default` placeholder that is treated as "omit the voice" so the server's `default_voice_preset` applies. |
 | `TimeoutSeconds` | `180` | Per-request timeout; long enough for a cold model load. |
 | `Speed` | `0` | `0` omits the field. Servers/models without speed support reject non-1 values. |
-| `Volume` | `1` | Playback gain for generated speech: `0` mute, `1` as generated, `2` max (clamped). Also scales the voice other players hear. CVR's own **TTS Volume** slider only affects your local playback. |
+| `Volume` | `1` | Playback gain for generated speech: `0` mute, `1` as generated, `2` max (clamped). Also scales the voice other players hear. CVR's **Your Text-To-Speech** slider (`AudioLocalTTSLevel`, 2026.5.1) controls the game's own local TTS copy and the transmitted loudness. |
 | `Instructions` | empty | OpenAI-style `instructions` field for models that accept it. |
 | `ExtraHeaders` | empty | `Name: Value; Name2: Value2` added to every request. |
 | `QueueMessages` | `true` | Speak messages in order: while one is generating or playing, later messages wait. Off = CVR default (a new message interrupts the current audio). |
 | `DelayChatBoxUntilSpeech` | `true` | Hold the chatbox text until its speech starts, so text and audio appear together. Requires `QueueMessages`. |
+| `FixLocalPlayback` | `true` | CVR 2026.5.1: verify the `TTSAudio` mixer parameter and the TTS AudioSource after every playback starts, repair them when local feedback is silent, and log the mixer state. |
 
 ## Message queue
 
@@ -173,6 +213,9 @@ starts is released after 30 seconds.
 | Nothing spoken in game, no errors | CVR's TTS option for text comms is off, or another module is selected in CVR's voice/module selector. |
 | `TTS request failed: Cannot reach the speech server` | Server not running, wrong `BaseUrl`, firewall, or a proxy. |
 | `TTS request failed: Speech request failed (400 BadRequest) ...` | `Model` does not match a configured `models[].id`, or the server rejected a field. |
+| `TTS request failed: Speech request failed (401 ...)` / `(403 ...)` | Missing or wrong `ApiKey` (or `Region` for Azure). |
+| `Unknown TTS provider '...'` | `Provider` must be `openai`, `elevenlabs`, `azure`, `google` or `cartesia`. |
+| Local TTS silent while other players hear it | Check `MelonLoader\Latest.log` for `[TTSAPI] Local TTS playback` — it shows the local-TTS slider, the `TTSAudio` mixer value and any repair the mod made. |
 | `... missing required json key: model` | `Model` is empty in the mod config; audio.cpp requires it. |
 | `TTS request failed: Speech request failed (503 ...)` | The model is busy with another request; wait and resend. |
 | `TTS request timed out after Ns` | Raise `TimeoutSeconds` for a cold model load, or check the server log. |
@@ -193,11 +236,28 @@ CVR's positive-sample trim keeps it), and returns it to CVR, or `null` on failur
 The tail removes the abrupt end some TTS models produce and gives CVR's capture
 thread time to send the last voice packet.
 
-`TtsSynthesisService` talks to an `ITtsProvider`. Only
-`OpenAiSpeechProvider` exists today (any OpenAI-compatible server that returns
-WAV: audio.cpp, LocalAI, Kokoro-FastAPI, openedai-speech, …); adding ElevenLabs,
-Azure, Piper or edge-tts means implementing `ITtsProvider` and selecting it in
-the service factory — the CVR side stays unchanged.
+`TtsSynthesisService` talks to an `ITtsProvider` chosen by `TtsProviderFactory`
+from the `Provider` setting: `OpenAiSpeechProvider` (audio.cpp, LocalAI,
+Kokoro-FastAPI, openedai-speech, …), `ElevenLabsSpeechProvider`,
+`AzureSpeechProvider`, `GoogleSpeechProvider` and `CartesiaSpeechProvider`. Raw-PCM
+providers wrap their response with `WavWriter` so the service parses every
+provider's output through the same `WavParser`.
+
+### Local playback in CVR 2026.5.1
+
+CVR 2026.5.1 split the old TTS volume into a received-TTS setting
+(`AudioTTSLevel`, "Player Text-To-Speech") and a local-TTS setting
+(`AudioLocalTTSLevel`, "Your Text-To-Speech"). The local copy is played by
+`Comms_TTSHandler`'s AudioSource through the Text-To-Speech mixer group, whose
+volume is the exposed `TTSAudio` parameter. `LocalPlaybackPatch` runs after every
+`Comms_TTSHandler.PlayAudio` and checks that parameter against the local-TTS
+slider, repairs it (or bypasses the group when the parameter is missing) and
+ensures the source is enabled, unmuted, playing and ignores listener volume. If
+`AudioListener.volume` is 0 (for example the LLM-VR `CVRBridge` "cheap profile"
+forces it to 0 every few seconds), the mod restores it to 1 at playback and keeps
+it at 1 while the TTS clip is playing. The first playback logs one line with the
+mixer state and any repair, so the reason for silent local feedback is visible in
+`MelonLoader\Latest.log`.
 
 ## Development
 

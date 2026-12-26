@@ -8,7 +8,10 @@ public sealed class TtsSettings
     public const string PlaceholderVoice = "default";
 
     public string BaseUrl { get; set; } = "http://127.0.0.1:8080";
+    public string Provider { get; set; } = "openai";
     public string ApiKey { get; set; } = "";
+    public string Region { get; set; } = "";
+    public string Language { get; set; } = "en-US";
     public string Model { get; set; } = "";
     public string Voice { get; set; } = "";
     public string VoicesRaw { get; set; } = "";
@@ -62,12 +65,42 @@ public sealed class TtsSettings
     public IReadOnlyList<string> Validate()
     {
         var warnings = new List<string>();
+        string provider = (Provider ?? "").Trim().ToLowerInvariant();
+        bool openAi = provider.Length == 0 || provider == "openai" || provider == "openai-compatible" ||
+                      provider == "openai_compatible" || provider == "audiocpp";
 
-        if (string.IsNullOrWhiteSpace(Model))
-            warnings.Add("Model is empty; audio.cpp requires models[].id (e.g. Model = \"zonos3\").");
+        bool known = TtsProviderFactory.IsKnown(provider);
+        if (!known)
+            warnings.Add($"Provider '{Provider}' is not supported; use openai, elevenlabs, azure, google or cartesia.");
 
-        if (!Uri.TryCreate((BaseUrl ?? string.Empty).Trim(), UriKind.Absolute, out Uri uri) ||
-            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        if (openAi)
+        {
+            if (string.IsNullOrWhiteSpace(Model))
+                warnings.Add("Model is empty; audio.cpp requires models[].id (e.g. Model = \"zonos3\").");
+        }
+        else if (known)
+        {
+            if (string.IsNullOrWhiteSpace(ApiKey))
+                warnings.Add($"Provider '{Provider}' requires ApiKey in the mod config.");
+
+            if (provider == "azure" || provider == "azure-speech" || provider == "azure_speech")
+            {
+                if (string.IsNullOrWhiteSpace(Region) &&
+                    (string.IsNullOrWhiteSpace(BaseUrl) || TtsEndpoints.IsLocalDefault(BaseUrl)))
+                    warnings.Add("Azure Speech requires Region (e.g. Region = \"westeurope\") or an explicit BaseUrl.");
+            }
+
+            if (provider == "elevenlabs" || provider == "eleven_labs" || provider == "cartesia")
+            {
+                if (string.IsNullOrWhiteSpace(Voice) && string.IsNullOrWhiteSpace(VoicesRaw))
+                    warnings.Add($"Provider '{Provider}' requires a voice id; set Voice or Voices in the mod config.");
+            }
+        }
+
+        bool baseUrlRequired = openAi || (!string.IsNullOrWhiteSpace(BaseUrl) && !TtsEndpoints.IsLocalDefault(BaseUrl));
+        if (baseUrlRequired &&
+            (!Uri.TryCreate((BaseUrl ?? string.Empty).Trim(), UriKind.Absolute, out Uri uri) ||
+             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)))
             warnings.Add($"BaseUrl '{BaseUrl}' is not an absolute http(s) URL.");
 
         if (TimeoutSeconds < 1 || TimeoutSeconds > 3600)

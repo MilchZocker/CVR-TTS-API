@@ -10,7 +10,7 @@ public sealed class TtsSynthesisService
     private readonly Action<string> _log;
 
     public TtsSynthesisService(Func<TtsSettings> settingsProvider, Action<string> log)
-        : this(settingsProvider, settings => new OpenAiSpeechProvider(settings), log)
+        : this(settingsProvider, settings => TtsProviderFactory.Create(settings), log)
     {
     }
 
